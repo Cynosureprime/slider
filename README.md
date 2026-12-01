@@ -25,7 +25,22 @@ alternatively it can be used to parse data dumps in a brute-force manner
 without having to understand the data format as it would remove all tags and
 formatting associated with the input.
 ## Usage
-`stdin | slider min max [lower] [upper]`
+`stdin | slider [-p] min max [lower] [upper]`
+
+`-p` record mode: a record is a run of non-blank lines, ended by a blank line
+or by the end of the input. The lines of a record are trimmed of spaces and
+tabs at both ends and joined with one space, and the windows are made over the
+joined record, so a phrase wrapped across lines is still found. `lower` and
+`upper` then apply to the record. Use it for subtitles (.srt), screenplays,
+e-mail and other text wrapped for the screen or page. Do not use it for input
+with no blank lines, such as a chat log or a word list: the whole input becomes
+one record. A record can be of any length; it is never truncated.
+
+`lower` and `upper` are 1-based byte positions. `lower` without `upper`
+means no upper limit.
+
+Lines can be of any length, and are never cut. A NUL byte is read as a line
+break, so a window never contains one.
 
 ## Examples
 Linux:
@@ -46,3 +61,8 @@ omethingwas
 omethingwa
 ...
 ```
+
+`slider -p 8 20 < film.srt > output.txt`
+
+The above joins each subtitle cue into one record, so a sentence wrapped over
+two subtitle lines makes windows that cross the line break.
