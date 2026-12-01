@@ -4,7 +4,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-static char *version = "1.1";
+static char *version = "1.2";
 
 static size_t min, max, lower, upper;
 static int enforce, words;
