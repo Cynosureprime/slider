@@ -138,7 +138,7 @@ static void *grow(void *p, size_t n)
 static char ibuf[1 << 16];     /* input, read in blocks */
 static size_t ipos, ilen;
 
-/* Read one line of any length into *b, without NUL bytes, without its \n or a \r before it.
+/* Read one line of any length into *b, without its end (\n or a NUL byte) or a \r before it.
    Returns its length, or (size_t)-1 at EOF */
 static size_t readline(char **b, size_t *cap)
 {
@@ -158,6 +158,8 @@ static size_t readline(char **b, size_t *cap)
         }
         got = 1;
         char *nl = memchr(ibuf + ipos, '\n', ilen - ipos);
+        char *z = memchr(ibuf + ipos, '\0', (nl ? (size_t)(nl - ibuf) : ilen) - ipos);
+        if (z) nl = z;              /* a NUL byte is read as a line break */
         size_t k = (nl ? (size_t)(nl - ibuf) : ilen) - ipos;
         if (*cap < n + k + 1) *b = grow(*b, *cap = (n + k + 1) * 2);
         memcpy(*b + n, ibuf + ipos, k);
@@ -169,16 +171,35 @@ static size_t readline(char **b, size_t *cap)
         }
     }
     if (!got) return (size_t)-1;
-    char *z = memchr(*b, '\0', n);     /* NUL bytes are dropped */
-    if (z) {
-        size_t j = (size_t)(z - *b);
-        for (size_t i = j; i < n; i++)
-            if ((*b)[i]) (*b)[j++] = (*b)[i];
-        n = j;
-    }
     if (n && (*b)[n - 1] == '\r') n--;
     (*b)[n] = '\0';
     return n;
+}
+
+static int record;             /* -p */
+static char *rec;              /* the record being joined */
+static size_t rcap, rlen;
+
+/* One input line: its windows, or (-p) part of the record, where a blank line ends the record */
+static void line(const char *s, size_t n)
+{
+    size_t a;
+
+    if (!record) {
+        windows(s, n);
+        return;
+    }
+    for (a = 0; a < n && (s[a] == ' ' || s[a] == '\t'); a++) ;
+    while (n > a && (s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+    if (a == n) {
+        windows(rec, rlen);
+        rlen = 0;
+        return;
+    }
+    if (rcap < rlen + 1 + n - a) rec = grow(rec, rcap = (rlen + 1 + n - a) * 2);
+    if (rlen) rec[rlen++] = ' ';
+    memcpy(rec + rlen, s + a, n - a);
+    rlen += n - a;
 }
 
 static int usage(const char *prog)
@@ -188,6 +209,7 @@ static int usage(const char *prog)
     fprintf(stderr, "  -p  record mode: join each run of non-blank lines with a space, and slide over the record\n");
     fprintf(stderr, "  -w  word mode: windows start and end on words; also writes each without edge punctuation\n");
     fprintf(stderr, "  lower and upper are 1-based byte positions; lower alone means no upper limit\n");
+    fprintf(stderr, "  A NUL byte is read as a line break\n");
     return -1;
 }
 
@@ -198,7 +220,7 @@ _setmode (_fileno (stdin), _O_BINARY);
 #endif // _WINDOWS
 
     const char *prog = argv[0];
-    int record = 0, opt;
+    int opt;
 
     while ((opt = getopt(argc, argv, "pw")) != -1) {
         if (opt == 'p') record = 1;
@@ -239,27 +261,15 @@ _setmode (_fileno (stdin), _O_BINARY);
         lower--;
     }
 
-    char *ln = NULL, *rec = NULL;
-    size_t lcap = 0, rcap = 0, rlen = 0, n, a;
+    char *ln = NULL;
+    size_t lcap = 0, n;
 
-    while ((n = readline(&ln, &lcap)) != (size_t)-1) {
-        if (!record) {
-            windows(ln, n);
-            continue;
-        }
-        for (a = 0; a < n && (ln[a] == ' ' || ln[a] == '\t'); a++) ;
-        while (n > a && (ln[n - 1] == ' ' || ln[n - 1] == '\t')) n--;
-        if (a == n) {               /* blank line ends the record */
-            windows(rec, rlen);
-            rlen = 0;
-            continue;
-        }
-        if (rcap < rlen + 1 + n - a) rec = grow(rec, rcap = (rlen + 1 + n - a) * 2);
-        if (rlen) rec[rlen++] = ' ';
-        memcpy(rec + rlen, ln + a, n - a);
-        rlen += n - a;
-    }
+    while ((n = readline(&ln, &lcap)) != (size_t)-1) line(ln, n);
     if (record) windows(rec, rlen);
     flush_out();
+    if (fflush(stdout) || ferror(stdout)) {
+        perror("Error writing output");
+        return 1;
+    }
     return 0;
 }
