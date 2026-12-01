@@ -48,8 +48,8 @@ on a word: use byte windows for passwords cut from inside words.
 `lower` and `upper` are 1-based byte positions. `lower` without `upper`
 means no upper limit.
 
-Lines can be of any length, and are never cut. A NUL byte is data like any
-other byte, so a data dump can be read as it is.
+Lines can be of any length, and are never cut. NUL bytes are dropped, so the
+text on either side of one is joined.
 
 ## Examples
 Linux:
