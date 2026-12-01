@@ -36,6 +36,12 @@ e-mail and other text wrapped for the screen or page. Do not use it for input
 with no blank lines, such as a chat log or a word list: the whole input becomes
 one record. A record can be of any length; it is never truncated.
 
+`lower` and `upper` are 1-based byte positions. `lower` without `upper`
+means no upper limit.
+
+Lines can be of any length, and are never cut. A NUL byte is data like any
+other byte, so a data dump can be read as it is.
+
 ## Examples
 Linux:
 `cat inputfile.txt | slider 8 12 > output.txt`\

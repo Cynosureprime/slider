@@ -4,15 +4,33 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-static char *version = "1.0";
+static char *version = "1.1";
 
 static size_t min, max, lower, upper;
 static int enforce;
 
+static char obuf[1 << 16];     /* output, written in blocks */
+static size_t olen;
+
+static void flush_out(void)
+{
+    fwrite(obuf, 1, olen, stdout);
+    olen = 0;
+}
+
 static void out(const char *s, size_t n)
 {
-    fwrite(s, 1, n, stdout);
-    putchar('\n');
+    if (olen + n + 1 > sizeof(obuf)) {
+        flush_out();
+        if (n + 1 > sizeof(obuf)) {
+            fwrite(s, 1, n, stdout);
+            putchar('\n');
+            return;
+        }
+    }
+    memcpy(obuf + olen, s, n);
+    olen += n;
+    obuf[olen++] = '\n';
 }
 
 /* Every window of min..max bytes in s[0..len), longest first from each start */
@@ -35,18 +53,43 @@ static void *grow(void *p, size_t n)
     return p;
 }
 
-/* Read one whole line of any length into *b. Returns its length, or (size_t)-1 at EOF */
+static char ibuf[1 << 16];     /* input, read in blocks */
+static size_t ipos, ilen;
+
+/* Read one line of any length, NUL bytes included, into *b, without its \n or a \r before it.
+   Returns its length, or (size_t)-1 at EOF */
 static size_t readline(char **b, size_t *cap)
 {
     size_t n = 0;
+    int got = 0;
+
     for (;;) {
-        if (*cap - n < BUFSIZ) *b = grow(*b, *cap = *cap * 2 + BUFSIZ);
-        size_t room = *cap - n;
-        if (room > 1 << 30) room = 1 << 30;
-        if (!fgets(*b + n, (int)room, stdin)) return n ? n : (size_t)-1;
-        n += strlen(*b + n);
-        if (n && (*b)[n - 1] == '\n') return n;
+        if (ipos == ilen) {
+            ipos = 0;
+            if (!(ilen = fread(ibuf, 1, sizeof(ibuf), stdin))) {
+                if (ferror(stdin)) {
+                    fprintf(stderr, "Error reading input\n");
+                    exit(1);
+                }
+                break;
+            }
+        }
+        got = 1;
+        char *nl = memchr(ibuf + ipos, '\n', ilen - ipos);
+        size_t k = (nl ? (size_t)(nl - ibuf) : ilen) - ipos;
+        if (*cap < n + k + 1) *b = grow(*b, *cap = (n + k + 1) * 2);
+        memcpy(*b + n, ibuf + ipos, k);
+        n += k;
+        ipos += k;
+        if (nl) {
+            ipos++;
+            break;
+        }
     }
+    if (!got) return (size_t)-1;
+    if (n && (*b)[n - 1] == '\r') n--;
+    (*b)[n] = '\0';
+    return n;
 }
 
 static int usage(const char *prog)
@@ -54,6 +97,7 @@ static int usage(const char *prog)
     fprintf(stderr, "CsP slider %s - Create a sliding window of text from an input list\n", version);
     fprintf(stderr, "usage: %s [-p] min max [lower] [upper]\n", prog);
     fprintf(stderr, "  -p  record mode: join each run of non-blank lines with a space, and slide over the record\n");
+    fprintf(stderr, "  lower and upper are 1-based byte positions; lower alone means no upper limit\n");
     return -1;
 }
 
@@ -104,50 +148,27 @@ _setmode (_fileno (stdin), _O_BINARY);
         lower--;
     }
 
-    if (record) {
-        char *ln = NULL, *rec = NULL;
-        size_t lcap = 0, rcap = 0, rlen = 0, n, a;
+    char *ln = NULL, *rec = NULL;
+    size_t lcap = 0, rcap = 0, rlen = 0, n, a;
 
-        while ((n = readline(&ln, &lcap)) != (size_t)-1) {
-            if (n && ln[n - 1] == '\n') n--;
-            if (n && ln[n - 1] == '\r') n--;
-            for (a = 0; a < n && (ln[a] == ' ' || ln[a] == '\t'); a++) ;
-            while (n > a && (ln[n - 1] == ' ' || ln[n - 1] == '\t')) n--;
-            if (a == n) {               /* blank line ends the record */
-                windows(rec, rlen);
-                rlen = 0;
-                continue;
-            }
-            if (rcap < rlen + 1 + n - a) rec = grow(rec, rcap = (rlen + 1 + n - a) * 2);
-            if (rlen) rec[rlen++] = ' ';
-            memcpy(rec + rlen, ln + a, n - a);
-            rlen += n - a;
+    while ((n = readline(&ln, &lcap)) != (size_t)-1) {
+        if (!record) {
+            windows(ln, n);
+            continue;
         }
-        windows(rec, rlen);
-        return 0;
+        for (a = 0; a < n && (ln[a] == ' ' || ln[a] == '\t'); a++) ;
+        while (n > a && (ln[n - 1] == ' ' || ln[n - 1] == '\t')) n--;
+        if (a == n) {               /* blank line ends the record */
+            windows(rec, rlen);
+            rlen = 0;
+            continue;
+        }
+        if (rcap < rlen + 1 + n - a) rec = grow(rec, rcap = (rlen + 1 + n - a) * 2);
+        if (rlen) rec[rlen++] = ' ';
+        memcpy(rec + rlen, ln + a, n - a);
+        rlen += n - a;
     }
-
-    char line_buf[BUFSIZ];
-    char * p;
-    size_t line_len = 0;
-
-    while (fgets(line_buf, sizeof(line_buf), stdin) != NULL) {
-        line_len = strlen(line_buf);
-
-        if (line_len == 0) continue;
-
-        p = line_buf + line_len - 1;
-        if (*p == '\n') {
-            *p = '\0';
-            line_len--;
-        }
-
-        if ((p != line_buf) && (*--p == '\r')) {
-            *p = '\0';
-            line_len--;
-        }
-
-        windows(line_buf, line_len);
-    }
+    if (record) windows(rec, rlen);
+    flush_out();
     return 0;
 }
