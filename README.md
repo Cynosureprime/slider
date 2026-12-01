@@ -45,6 +45,12 @@ when that form differs; each form is written only when its length is within
 fewer candidates than byte windows, but finds only phrases that begin and end
 on a word: use byte windows for passwords cut from inside words.
 
+`lower` and `upper` are 1-based byte positions. `lower` without `upper`
+means no upper limit.
+
+Lines can be of any length, and are never cut. A NUL byte is data like any
+other byte, so a data dump can be read as it is.
+
 ## Examples
 Linux:
 `cat inputfile.txt | slider 8 12 > output.txt`\
